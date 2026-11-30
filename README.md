@@ -17,7 +17,7 @@ auto_link ./website/ -r --check --only-broken
 
 ## Installation & Upgrading
 
-Requires **Python 3.9+**.
+Requires **Python 3.10+**.
 
 ### Install directly from GitHub (no `git` required)
 
@@ -177,7 +177,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Automated CI runs the full test suite on GitHub Actions across **Ubuntu** and **Windows** for **Python 3.9, 3.10, 3.11, and 3.12**.
+Automated CI runs the full test suite on GitHub Actions across **Ubuntu** and **Windows** for **Python 3.10, 3.11, 3.12, and 3.13**.
 
 ---
 
