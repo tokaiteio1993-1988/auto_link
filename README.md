@@ -1,127 +1,219 @@
-# auto_link 
+# auto_link
 
-**auto_link** is a fast, multi-threaded CLI tool built with Python to analyze hyperlinks inside HTML files or entire directory trees, detect broken or inaccessible links (HTTP errors, timeouts, SSL issues), and clean or repair them automatically without damaging the document's structure.
+**Fast, multi-threaded broken link auditor, reporter, and HTML cleaner for Python.**
 
----
-
-##  Installation & Requirements
-
-### Prerequisites
-Requires **Python 3.8+**. Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-### Linux / macOS
-Run the automated installer:
-```bash
-chmod +x install.sh
-./install.sh
-```
-*(Runs as standard user to install in `~/.local/bin`, or with `sudo ./install.sh` for system-wide `/usr/local/bin`).*
-
-### Windows
-You can run it directly with:
-```powershell
-python auto_link.py document.html
-```
-Or use the convenience launcher `auto_link.bat`:
-```cmd
-auto_link document.html
-```
-
-####  About `auto_link.bat` (Safety & Transparency)
-On Windows, `.bat` batch files can sometimes look unfamiliar or suspicious. **`auto_link.bat` is 100% safe, transparent, and open-source:**
-* **What does it do?** It simply forwards arguments to Python: `python "%~dp0auto_link.py" %*`. This lets you run `auto_link` like a native command without typing `python auto_link.py` every time.
-* **No administrator rights needed:** It never requests or requires elevated administrator privileges.
-* **No system changes:** It does not modify Windows system files, PATH, or the registry.
-* **Fully auditable:** You can open `auto_link.bat` in Notepad at any time to verify its single command line.
+`auto_link` scans individual HTML files or entire website directory trees, checks hyperlinks and media assets concurrently, exports audit reports in **JSON**, **CSV**, or **Markdown**, and cleans or repairs broken references safely without breaking file encoding.
 
 ---
 
-##  Usage & Examples
+## Quick Start
 
-### 1. Check a single file
+```bash
+pip install https://github.com/tokaiteio1993-1988/auto_link/archive/refs/heads/main.zip
+auto_link ./website/ -r --check --only-broken
+```
+
+---
+
+## Installation & Upgrading
+
+Requires **Python 3.9+**.
+
+### Install directly from GitHub (no `git` required)
+
+```bash
+pip install https://github.com/tokaiteio1993-1988/auto_link/archive/refs/heads/main.zip
+```
+
+For an isolated global CLI installation (recommended on Debian/Ubuntu with PEP 668), use [pipx](https://pipx.pypa.io/):
+
+```bash
+pipx install https://github.com/tokaiteio1993-1988/auto_link/archive/refs/heads/main.zip
+```
+
+### Install from a local clone
+
+```bash
+pip install .
+```
+
+For development and running tests:
+
+```bash
+pip install -e ".[dev]"
+```
+
+After installation, `auto_link` is available as a native command on **Windows, Linux, and macOS**. You can also invoke it via `python -m auto_link` or `python auto_link.py`.
+
+### Upgrading from v1.x
+
+If you have a legacy v1.x single-file installation, run:
+
+```bash
+auto_link --update
+```
+
+Your local script will be updated to the lightweight v2 migration launcher (`auto_link.py`), which automatically installs the full modular v2.x package via `pip` on the next run.
+
+---
+
+## Usage Examples
+
+### 1. Interactive check on a single file
 ```bash
 auto_link index.html
 ```
 
-### 2. Scan an entire directory
-Scan all `.html` files in a folder:
+### 2. Scan a website recursively (show only problems)
 ```bash
-auto_link ./my_website/
-```
-Scan subdirectories recursively:
-```bash
-auto_link ./my_website/ -r
+auto_link ./my_website/ -r --only-broken
 ```
 
-### 3. Faster checking (concurrency)
-Check with 20 parallel threads (default is 10):
+### 3. CI/CD audit gate with report export
+Runs non-interactively without editing any files and exits with code `1` if broken links are found:
 ```bash
-auto_link document.html -w 20
+auto_link ./my_website/ -r --check --report audit.md
+auto_link ./my_website/ -r --dry-run --report audit.json
+auto_link ./my_website/ -r --check --report audit.csv -q
 ```
 
-### 4. Non-interactive / CI-CD mode
-Automatically unwrap broken links (remove `<a>` tag, keep text) and overwrite in place (with automatic `.bak` backup):
+### 4. Audit all HTML assets and local relative files
+Checks `<a>`, `<img>`, `<link>`, `<script>`, `<iframe>`, `<source>`, `<audio>`, and `<video>` tags, resolving `<base href>`, root-relative paths, and URL-encoded filenames:
+```bash
+auto_link ./my_website/ -r --all-tags --check-local --check
+```
+
+### 5. Skip bot-blocking domains and URL patterns
+```bash
+auto_link ./my_website/ -r \
+  --exclude-domain linkedin.com \
+  --exclude-domain x.com \
+  --ignore "localhost|127\.0\.0\.1|/drafts/" \
+  --check
+```
+
+### 6. Automatically clean broken links in place (with `.bak` backup)
 ```bash
 auto_link index.html --in-place --unwrap
 ```
 
-### 5. Self-update to the latest version
-Fetch and install the latest version directly from GitHub:
+### 7. Export a complete cleaned copy to another folder
+Preserves the full subdirectory tree. Files with broken links are cleaned; untouched files (or files skipped during cleaning) are copied byte-for-byte so the output directory always mirrors the scanned HTML files:
+```bash
+auto_link ./my_website/ -r --unwrap -o ./cleaned_website/
+```
+
+### 8. Check for updates and upgrade
 ```bash
 auto_link --update
 ```
 
 ---
 
-##  CLI Options & Flags
+## Cleaning Modes
 
-| Flag | Description |
+| Mode | Flag | Behavior | Example (`<a href="404">Read more</a>`) |
+|---|---|---|---|
+| **Unwrap** | `--unwrap` | Removes broken `<a>` tags while keeping their text; removes broken void/asset tags (`<img>`, `<script>`, etc.) | `Read more` |
+| **Decompose** | `--decompose` | Deletes the entire broken tag and all of its inner content | *(removed)* |
+| **Replace** | Interactive option `3` | Prompts once per unique broken URL to replace all occurrences, unwrap, or skip | `<a href="new-url">Read more</a>` |
+| **Check / Dry Run** | `--check` / `--dry-run` | Read-only audit; modifies no files and exits `1` if broken links exist | *(unchanged)* |
+
+---
+
+## CLI Reference
+
+| Flag | Default | Description |
+|---|---|---|
+| `target` | *(required)* | Path to an HTML file or a directory containing HTML files |
+| `-r, --recursive` | `false` | Recursively scan subdirectories for `.html`/`.htm` files (skips `cleaned_*.html`) |
+| `-w, --workers <N>` | `10` | Number of concurrent worker threads |
+| `-t, --timeout <S>` | `8` | HTTP request timeout in seconds |
+| `--retries <N>` | `2` | Retries with exponential backoff for transient errors and HTTP `429` |
+| `-o, --output <PATH>` | *(none)* | Output file or directory path (preserves subdirs; mutually exclusive with `-i`) |
+| `-i, --in-place` | `false` | Overwrite original files in place after writing a byte-exact `.bak` backup |
+| `--check-local` | `false` | Verify local and relative file paths on disk |
+| `--all-tags` | `false` | Also check `<img>`, `<link>`, `<script>`, `<iframe>`, `<source>`, `<audio>`, and `<video>` |
+| `--ignore <REGEX>` | *(none)* | Skip URLs matching a regular expression (repeatable) |
+| `--exclude-domain <DOMAIN>` | *(none)* | Skip a domain and all of its subdomains (repeatable) |
+| `--unwrap` | *(none)* | Non-interactive: unwrap broken `<a>` links and remove broken asset tags |
+| `--decompose` | *(none)* | Non-interactive: delete broken tags and their contents |
+| `--check`, `--dry-run` | *(none)* | Non-interactive read-only audit mode |
+| `--report <PATH>` | *(none)* | Export audit report (format inferred from `.json`, `.csv`, `.md`) |
+| `--report-format <FMT>` | *(inferred)* | Explicit report format (`json`, `csv`, `md`) |
+| `--only-broken` | `false` | Hide working links in console output |
+| `-q, --quiet` | `false` | Minimal output (only errors and summaries for files with broken links) |
+| `--no-survey` | `false` | Disable the interactive feedback prompt at the end of a run |
+| `--update` | `false` | Check GitHub for a newer release and upgrade via `pip` |
+| `-v, --version` | N/A | Show the installed version and exit |
+
+---
+
+## Exit Codes
+
+| Code | Meaning |
 |---|---|
-| `target` | Path to an HTML file or a directory containing HTML files |
-| `-r, --recursive` | Recursively scan subdirectories for HTML files |
-| `-w, --workers <N>` | Number of parallel checking threads (default: `10`) |
-| `-t, --timeout <S>` | Request timeout in seconds (default: `8`) |
-| `-o, --output <PATH>`| Custom output file or directory path |
-| `-i, --in-place` | Overwrite original file in-place (creates `.bak` backup) |
-| `--unwrap` | Automatically unwrap broken links (non-interactive) |
-| `--decompose` | Automatically remove broken link tags completely |
-| `--check-local` | Verify if referenced local files exist on disk |
-| `--update` | Check GitHub for updates and self-update |
-| `-v, --version` | Display version number |
+| `0` | Completed successfully with no I/O errors (and no broken links in `--check` mode) |
+| `1` | Broken links found in `--check`/`--dry-run` mode, file read/write error, or failed update |
+| `2` | Invalid CLI arguments (for example, mutually exclusive flags or invalid regex) |
 
 ---
 
-##  Key Features
+## Architecture & Safety Guarantees
 
-* **Multi-threaded Performance:** Concurrent checks with connection pooling (`requests.Session`) and thread-safe caching to skip duplicate URLs.
-* **Directory Support:** Check single files or entire folders recursively.
-* **Smart Detection:** Fast `HEAD` requests with automatic fallback to `GET (stream)`. Catches HTTP 4xx/5xx, timeouts, DNS/connection issues, and SSL errors.
-* **Non-destructive Cleaning (`unwrap`):** Preserves original text content so sentences remain natural.
-* **Interactive URL Replacement:** Option to supply a replacement URL on the fly.
-* **Self-updating:** Easily stay on the latest version using `auto_link --update`.
+* **Bounded Concurrency & Session Pooling:** Uses a single shared `ThreadPoolExecutor` across all scanned files and a bounded `LifoQueue` pool of `requests.Session` objects with properly sized `HTTPAdapter` pools. Duplicate URLs within a document are deduplicated before dispatching requests, and per-host semaphores limit concurrent hits to the same server.
+* **Smart Detection & Rate-Limit Safety:** Sends lightweight `HEAD` requests first and falls back automatically to streamed `GET` when servers reject `HEAD`. Transient `502`/`503`/`504`, timeouts, and `429` responses are retried with bounded backoff. Persistent `429` responses are logged as **warnings** and are never modified or deleted.
+* **Encoding & Backup Integrity:** Preserves original file encodings (`UTF-8`, `UTF-8 BOM`, `<meta charset>`, `Windows-1252`, `Latin-1`). Because edited documents are serialized by BeautifulSoup (`html.parser`), minor whitespace or HTML entity normalization may occur; `--in-place` always creates a byte-exact `.bak` backup first and aborts if the backup fails.
+* **CI/CD & Cross-Platform Ready:** Automatically disables ANSI colors when stdout is not a TTY or when `NO_COLOR` is set, configures UTF-8 console output on Windows, and skips interactive prompts on non-TTY terminals or automated runs.
 
 ---
 
-##  Repository Structure
+## Development & Testing
 
-* [`auto_link.py`](auto_link.py): Main multi-threaded CLI script.
-* [`install.sh`](install.sh): Linux/macOS installer for `auto_link`.
-* [`auto_link.bat`](auto_link.bat): Windows command runner.
-* [`requirements.txt`](requirements.txt): Python dependencies.
+Install development dependencies and run the offline test suite (uses a local in-memory HTTP server, so no internet access is required):
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+Automated CI runs the full test suite on GitHub Actions across **Ubuntu** and **Windows** for **Python 3.9, 3.10, 3.11, and 3.12**.
 
 ---
 
-## ¿Te ha sido útil auto_link? / Was auto_link useful to you?
+## Repository Structure
 
-Tu opinión es muy importante para seguir mejorando la herramienta:
+```text
+auto_link/
+├── pyproject.toml           # Package metadata, dependencies, CLI entrypoint
+├── auto_link.py             # Legacy v1.x --update migration shim and direct runner
+├── LICENSE                  # MIT License
+├── README.md                # Project documentation
+├── .github/workflows/ci.yml # Multi-OS pytest GitHub Actions workflow
+├── src/auto_link/
+│   ├── __init__.py          # Single-source package version and public API
+│   ├── __main__.py          # `python -m auto_link` entrypoint
+│   ├── checker.py           # Pooled HTTP checker, retries, exclusions, caching
+│   ├── processor.py         # HTML parsing, <base href>, tag extraction, cleaning
+│   ├── reporters.py         # JSON, CSV, and Markdown report exporters
+│   ├── updater.py           # PEP 440 version checker and pip self-updater
+│   ├── console.py           # Terminal ANSI and Windows UTF-8 setup
+│   └── cli.py               # CLI argument parser and execution entrypoint
+└── tests/
+    ├── conftest.py          # Local HTTP test server fixture
+    ├── test_checker.py      # Checker, retries, caching, and exclusions tests
+    ├── test_processor.py    # HTML parsing, encoding, BOM, and output tests
+    ├── test_reporters.py    # JSON, CSV, and Markdown export tests
+    ├── test_updater.py      # SemVer/PEP 440 updater and migration shim tests
+    └── test_cli.py          # End-to-end CLI and exit-code tests
+```
 
-|  **Sí, me ha sido útil / Yes, it worked great!** | 🔧 **No, algo falló / No, something could be better** |
+---
+
+## License & Feedback
+
+Released under the [MIT License](LICENSE).
+
+| **Found auto_link useful?** | **Report an issue or suggest an improvement** |
 |:---:|:---:|
-| **¡Gracias por usar la aplicación!**<br>Si te sirvió, apoya el proyecto dándole una estrella ⭐ en GitHub:<br><br>[⭐ Dar estrella al repositorio](https://github.com/tokaiteio1993-1988/auto_link) | **Por favor, ve a la sección de Issues**<br>Reporta el fallo o propón mejoras en el repositorio:<br><br>[ Ver Issues en GitHub](https://github.com/tokaiteio1993-1988/auto_link/issues) &nbsp;•&nbsp; [ Abrir nuevo Issue](https://github.com/tokaiteio1993-1988/auto_link/issues/new) |
-
-> Enlace oficial del repositorio: [https://github.com/tokaiteio1993-1988/auto_link](https://github.com/tokaiteio1993-1988/auto_link)
-
+| Support the project by giving it a star on GitHub:<br><br>[Star repository on GitHub](https://github.com/tokaiteio1993-1988/auto_link) | Browse existing discussions or open a new report:<br><br>[View Issues](https://github.com/tokaiteio1993-1988/auto_link/issues) \| [Open New Issue](https://github.com/tokaiteio1993-1988/auto_link/issues/new) |
