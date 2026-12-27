@@ -191,7 +191,7 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Automated CI runs the full test suite on GitHub Actions across **Ubuntu** and **Windows** for **Python 3.10, 3.11, 3.12, and 3.13**.
+Tests run locally only, so run `pytest` before every push.
 
 ---
 
@@ -203,7 +203,6 @@ auto_link/
 ├── auto_link.py             # Legacy v1.x --update migration shim and direct runner
 ├── LICENSE                  # MIT License
 ├── README.md                # Project documentation
-├── .github/workflows/ci.yml # Multi-OS pytest GitHub Actions workflow
 ├── src/auto_link/
 │   ├── __init__.py          # Single-source package version and public API
 │   ├── __main__.py          # `python -m auto_link` entrypoint
