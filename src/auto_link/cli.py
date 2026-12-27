@@ -22,13 +22,12 @@ from .i18n import (
     t,
     LANGUAGE_NAMES,
 )
-from .processor import FileReport, collect_html_files, process_html_file
+from .exit_codes import ExitCode
+from .processor import ERROR_READ, ERROR_WRITE, FileReport, collect_html_files, process_html_files
 from .reporters import write_report
 from .updater import self_update
 
-GITHUB_REPO_URL = "https://github.com/tokaiteio1993-1988/auto_link"
-GITHUB_ISSUES_URL = "https://github.com/tokaiteio1993-1988/auto_link/issues"
-GITHUB_NEW_ISSUE_URL = "https://github.com/tokaiteio1993-1988/auto_link/issues/new"
+from .project import GITHUB_ISSUES_URL, GITHUB_NEW_ISSUE_URL, GITHUB_REPO_URL
 
 
 def _has_graphical_browser() -> bool:
@@ -101,7 +100,7 @@ class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
 class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         self.print_usage(sys.stderr)
-        self.exit(2, t("arg.error", prog=self.prog, message=message))
+        self.exit(int(ExitCode.USAGE), t("arg.error", prog=self.prog, message=message))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -279,7 +278,66 @@ def _pre_parse_language(argv: Sequence[str]) -> tuple:
     return known.lang, known.set_lang
 
 
+def _fail(code: ExitCode) -> NoReturn:
+    sys.exit(int(code))
+
+
+def _final_exit_code(reports: Sequence[FileReport], check_mode: bool, report_failed: bool) -> ExitCode:
+    """Combine every problem of the run into one exit code: the highest code wins."""
+    codes = [ExitCode.OK]
+    if check_mode and any(r.broken for r in reports):
+        codes.append(ExitCode.BROKEN_LINKS)
+    if any(r.error_kind == ERROR_READ for r in reports):
+        codes.append(ExitCode.READ_ERROR)
+    if any(r.error_kind == ERROR_WRITE for r in reports):
+        codes.append(ExitCode.WRITE_ERROR)
+    if any(r.error and r.error_kind is None for r in reports):  # third-party reports
+        codes.append(ExitCode.WRITE_ERROR)
+    if report_failed:
+        codes.append(ExitCode.REPORT_ERROR)
+    return max(codes)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    """
+    CLI entry point. Returns 0 on success; any failure ends with SystemExit carrying
+    one of the ExitCode values (see auto_link.exit_codes and the README).
+    """
+    try:
+        return _run(argv)
+    except SystemExit:
+        raise
+    except KeyboardInterrupt:
+        try:
+            print(f"\n{YELLOW}{t('main.interrupted')}{RESET}", file=sys.stderr)
+        except Exception:
+            pass
+        _fail(ExitCode.INTERRUPTED)
+    except BrokenPipeError:
+        # Output was closed early (e.g. `auto_link ... | head`): stop quietly.
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except Exception:
+            pass
+        _fail(ExitCode.OUTPUT_CLOSED)
+    except MemoryError:
+        print(f"{RED}{t('main.out_of_memory')}{RESET}", file=sys.stderr)
+        _fail(ExitCode.INTERNAL_ERROR)
+    except Exception as exc:
+        print(
+            f"{RED}{t('main.internal_error', error=f'{type(exc).__name__}: {exc}')}{RESET}\n"
+            f"{t('main.internal_hint', url=GITHUB_NEW_ISSUE_URL)}",
+            file=sys.stderr,
+        )
+        if os.environ.get("AUTO_LINK_DEBUG"):
+            import traceback
+
+            traceback.print_exc()
+        _fail(ExitCode.INTERNAL_ERROR)
+
+
+def _run(argv: Optional[Sequence[str]] = None) -> int:
     argv_list = list(sys.argv[1:] if argv is None else argv)
     cli_lang, set_lang = _pre_parse_language(argv_list)
 
@@ -300,11 +358,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(t("lang.saved", name=LANGUAGE_NAMES[args.set_lang]))
             except OSError as exc:
                 print(t("lang.save_failed", error=exc))
-                sys.exit(1)
+                _fail(ExitCode.CONFIG_ERROR)
         return 0
 
     if args.update:
-        sys.exit(0 if self_update() else 1)
+        if self_update():
+            sys.exit(int(ExitCode.OK))
+        _fail(ExitCode.UPDATE_ERROR)
 
     if args.retries < 0:
         parser.error(t("err.retries"))
@@ -320,17 +380,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if not args.target:
         parser.print_help()
-        sys.exit(1)
+        _fail(ExitCode.USAGE)
 
     target_is_dir = os.path.isdir(args.target)
     if target_is_dir and args.output and os.path.isfile(args.output):
         print(f"{RED}{t('main.output_is_file', output=args.output)}{RESET}")
-        sys.exit(1)
+        _fail(ExitCode.USAGE)
 
     html_files = collect_html_files(args.target, recursive=args.recursive)
     if not html_files:
         print(f"{RED}{t('main.no_files', target=args.target)}{RESET}")
-        sys.exit(1)
+        _fail(ExitCode.NO_INPUT)
 
     if not args.quiet:
         print(f"{GREEN}{t('main.found', count=len(html_files))}{RESET}")
@@ -340,20 +400,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     reports: List[FileReport] = []
 
-    with LinkChecker(
-        timeout=args.timeout,
-        check_local=args.check_local,
-        base_dir=site_root,
-        site_root=site_root,
-        workers=args.workers,
-        retries=args.retries,
-        ignore_patterns=args.ignore,
-        exclude_domains=args.exclude_domain,
-    ) as checker, ThreadPoolExecutor(max_workers=args.workers) as executor:
-        for html_file in html_files:
-            file_report = process_html_file(
-                html_file=html_file,
-                checker=checker,
+    executor = ThreadPoolExecutor(max_workers=args.workers)
+    interrupted = False
+    try:
+        with LinkChecker(
+            timeout=args.timeout,
+            check_local=args.check_local,
+            base_dir=site_root,
+            site_root=site_root,
+            workers=args.workers,
+            retries=args.retries,
+            ignore_patterns=args.ignore,
+            exclude_domains=args.exclude_domain,
+        ) as checker:
+            reports = process_html_files(
+                html_files,
+                checker,
+                executor=executor,
                 workers=args.workers,
                 auto_action=args.auto_action,
                 in_place=args.in_place,
@@ -362,10 +425,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 all_tags=args.all_tags,
                 only_broken=args.only_broken,
                 quiet=args.quiet,
-                executor=executor,
             )
-            reports.append(file_report)
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
+    finally:
+        # On Ctrl+C, drop queued checks instead of waiting for all of them to finish.
+        executor.shutdown(wait=not interrupted, cancel_futures=interrupted)
 
+    report_failed = False
     if args.report:
         try:
             fmt = write_report(reports, args.report, fmt=args.report_format)
@@ -373,7 +441,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"{CYAN}{t('main.report_ok', fmt=fmt.upper(), path=args.report)}{RESET}")
         except Exception as exc:
             print(f"{RED}{t('main.report_fail', path=args.report, error=exc)}{RESET}")
-            sys.exit(1)
+            report_failed = True
 
     if not args.quiet:
         print(f"\n{BOLD}{GREEN}{t('main.finished')}{RESET}\n")
@@ -387,10 +455,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ):
         satisfaction_survey()
 
-    total_broken = sum(r.broken for r in reports)
-    had_errors = any(r.error for r in reports)
-
-    if had_errors or (args.auto_action == "check" and total_broken > 0):
-        sys.exit(1)
-
+    code = _final_exit_code(reports, check_mode=args.auto_action == "check", report_failed=report_failed)
+    if code != ExitCode.OK:
+        _fail(code)
     return 0

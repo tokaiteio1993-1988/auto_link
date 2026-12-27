@@ -72,6 +72,7 @@ def write_report(
                     "working": r.working,
                     "ignored": r.ignored,
                     "error": r.error,
+                    "error_kind": r.error_kind,
                     "links": [asdict(rec) for rec in r.records],
                 }
                 for r in reports

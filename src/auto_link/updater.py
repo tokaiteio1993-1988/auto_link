@@ -13,12 +13,7 @@ from . import __version__
 from .console import CYAN, GREEN, RED, RESET, WHITE, YELLOW
 from .i18n import t
 
-GITHUB_INIT_URL = (
-    "https://raw.githubusercontent.com/tokaiteio1993-1988/auto_link/main/src/auto_link/__init__.py"
-)
-GITHUB_ARCHIVE_URL = (
-    "https://github.com/tokaiteio1993-1988/auto_link/archive/refs/heads/main.zip"
-)
+from .project import GITHUB_ARCHIVE_URL, GITHUB_INIT_URL
 
 _STAGE_RANK = {
     "dev": -4,

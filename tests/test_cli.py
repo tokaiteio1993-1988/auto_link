@@ -120,3 +120,106 @@ def test_satisfaction_survey(monkeypatch, capsys) -> None:
     out_s = capsys.readouterr().out
     assert "Thanks for using auto_link!" not in out_s
     mock_open.assert_not_called()
+
+
+# --------------------------------------------------------------------------- #
+# Exit codes
+# --------------------------------------------------------------------------- #
+
+from auto_link.exit_codes import ExitCode  # noqa: E402
+
+
+def _exit_code(argv) -> int:
+    try:
+        return main(argv)
+    except SystemExit as exc:
+        return exc.code
+
+
+def test_exit_code_usage_and_no_input(tmp_path: Path) -> None:
+    assert _exit_code([]) == ExitCode.USAGE
+    assert _exit_code([str(tmp_path / "missing.html")]) == ExitCode.NO_INPUT
+    txt = tmp_path / "notes.txt"
+    txt.write_text("x", encoding="utf-8")
+    assert _exit_code([str(txt)]) == ExitCode.NO_INPUT
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    assert _exit_code([str(empty_dir)]) == ExitCode.NO_INPUT
+
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "a.html").write_text("<p>x</p>", encoding="utf-8")
+    out_file = tmp_path / "out.html"
+    out_file.write_text("x", encoding="utf-8")
+    assert _exit_code([str(site), "-o", str(out_file)]) == ExitCode.USAGE
+
+
+def test_exit_code_read_error(tmp_path: Path, local_server, monkeypatch) -> None:
+    from auto_link import processor
+
+    html = tmp_path / "a.html"
+    html.write_text("x", encoding="utf-8")
+
+    def boom(_path: str):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(processor, "read_html_with_encoding", boom)
+    assert _exit_code([str(html), "--check", "-q"]) == ExitCode.READ_ERROR
+
+
+def test_exit_code_write_error_beats_broken_links(tmp_path: Path, local_server, monkeypatch) -> None:
+    from auto_link import processor
+
+    html = tmp_path / "a.html"
+    html.write_text(f'<a href="{local_server.base_url}/broken">x</a>', encoding="utf-8")
+
+    def fail_write(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(processor, "_atomic_write_text", fail_write)
+    assert _exit_code([str(html), "--unwrap", "--retries", "0", "-q"]) == ExitCode.WRITE_ERROR
+    assert html.read_text(encoding="utf-8").startswith("<a ")  # original untouched
+
+
+def test_exit_code_report_error(tmp_path: Path, local_server) -> None:
+    html = tmp_path / "a.html"
+    html.write_text(f'<a href="{local_server.base_url}/ok">x</a>', encoding="utf-8")
+    report_dir = tmp_path / "report.json"
+    report_dir.mkdir()  # a directory cannot be opened as a report file
+    assert _exit_code([str(html), "--check", "--retries", "0", "-q", "--report", str(report_dir)]) == ExitCode.REPORT_ERROR
+
+
+def test_exit_code_update_and_config_errors(monkeypatch) -> None:
+    from auto_link import cli
+
+    monkeypatch.setattr(cli, "self_update", lambda: False)
+    assert _exit_code(["--update"]) == ExitCode.UPDATE_ERROR
+    monkeypatch.setattr(cli, "self_update", lambda: True)
+    assert _exit_code(["--update"]) == ExitCode.OK
+
+    def fail_save(_lang: str) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(cli, "save_language", fail_save)
+    assert _exit_code(["--set-lang", "es"]) == ExitCode.CONFIG_ERROR
+
+
+def test_exit_code_interrupted_and_internal_error(tmp_path: Path, monkeypatch, capsys) -> None:
+    from auto_link import cli
+
+    html = tmp_path / "a.html"
+    html.write_text("<a href='https://example.com'>x</a>", encoding="utf-8")
+
+    def interrupt(*_args, **_kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "process_html_files", interrupt)
+    assert _exit_code([str(html), "--check", "-q"]) == ExitCode.INTERRUPTED
+
+    def crash(*_args, **_kwargs):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(cli, "process_html_files", crash)
+    assert _exit_code([str(html), "--check", "-q"]) == ExitCode.INTERNAL_ERROR
+    err = capsys.readouterr().err
+    assert "RuntimeError: kaboom" in err and cli.GITHUB_NEW_ISSUE_URL in err

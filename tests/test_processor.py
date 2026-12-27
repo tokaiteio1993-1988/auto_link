@@ -4,8 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import threading
+
 from auto_link.checker import LinkChecker
-from auto_link.processor import collect_html_files, process_html_file
+from auto_link.processor import (
+    _atomic_write_text,
+    build_srcset,
+    collect_html_files,
+    next_backup_path,
+    parse_srcset,
+    process_html_file,
+    process_html_files,
+)
 
 
 def test_collect_html_files_recursive(tmp_path: Path) -> None:
@@ -203,3 +213,150 @@ def test_output_copies_file_when_cleaning_skipped(tmp_path: Path, local_server, 
             str(index), checker, auto_action=None, custom_output=str(out_ctrlc), source_root=str(site), quiet=True
         )
     assert (out_ctrlc / "index.html").read_text(encoding="utf-8") == original
+
+
+def test_in_place_never_overwrites_previous_backup(tmp_path: Path, local_server) -> None:
+    base = local_server.base_url
+    html = tmp_path / "page.html"
+    original = f'<a href="{base}/broken">First</a>'
+    html.write_text(original, encoding="utf-8")
+
+    with LinkChecker(timeout=5, retries=0) as checker:
+        process_html_file(str(html), checker, auto_action="unwrap", in_place=True, quiet=True)
+
+    second = f'<p>First</p><a href="{base}/missing">Second</a>'
+    html.write_text(second, encoding="utf-8")
+    with LinkChecker(timeout=5, retries=0) as checker:
+        process_html_file(str(html), checker, auto_action="unwrap", in_place=True, quiet=True)
+
+    # The first .bak still holds the untouched original; the second run got its own backup.
+    assert (tmp_path / "page.html.bak").read_text(encoding="utf-8") == original
+    assert (tmp_path / "page.html.bak.1").read_text(encoding="utf-8") == second
+    assert next_backup_path(str(html)).endswith("page.html.bak.2")
+
+
+def test_parse_and_build_srcset() -> None:
+    value = "a.png 1x, b.png 2x,c.png, data:image/png;base64,AA,BB 3x , d.png 480w"
+    assert parse_srcset(value) == [
+        ("a.png", "1x"),
+        ("b.png", "2x"),
+        ("c.png", ""),
+        ("data:image/png;base64,AA,BB", "3x"),
+        ("d.png", "480w"),
+    ]
+    assert build_srcset([("a.png", "1x"), ("c.png", "")]) == "a.png 1x, c.png"
+    assert parse_srcset("   ") == []
+
+
+def test_srcset_poster_and_object_cleaning(tmp_path: Path, local_server) -> None:
+    base = local_server.base_url
+    html = tmp_path / "media.html"
+    html.write_text(
+        f'<img id="hero" src="{base}/img.png" srcset="{base}/img.png 1x, {base}/missing@2x.png 2x">'
+        f'<picture><source id="dead" srcset="{base}/missing.webp"><img src="{base}/img.png"></picture>'
+        f'<video id="vid" src="{base}/ok" poster="{base}/missing-poster.jpg"></video>'
+        f'<object data="{base}/missing.pdf">Fallback text</object>',
+        encoding="utf-8",
+    )
+    out = tmp_path / "media_clean.html"
+
+    with LinkChecker(timeout=5, retries=0) as checker:
+        report = process_html_file(
+            str(html), checker, auto_action="unwrap", custom_output=str(out), all_tags=True, quiet=True
+        )
+
+    assert report.broken == 4
+    cleaned = out.read_text(encoding="utf-8")
+    # Broken srcset candidate removed, image kept with its working candidate.
+    assert f'srcset="{base}/img.png 1x"' in cleaned and 'id="hero"' in cleaned
+    # <source> whose only candidate was broken is removed entirely.
+    assert 'id="dead"' not in cleaned and "missing.webp" not in cleaned
+    # Broken poster removed, video kept.
+    assert 'id="vid"' in cleaned and "poster" not in cleaned
+    # <object> unwrapped, fallback content kept.
+    assert "missing.pdf" not in cleaned and "Fallback text" in cleaned
+
+
+def test_srcset_replace_keeps_descriptor(tmp_path: Path, local_server, monkeypatch) -> None:
+    base = local_server.base_url
+    html = tmp_path / "r.html"
+    html.write_text(f'<img src="{base}/img.png" srcset="{base}/gone.png 2x">', encoding="utf-8")
+    out = tmp_path / "r_out.html"
+    monkeypatch.setattr("builtins.input", lambda _: "new.png")
+
+    with LinkChecker(timeout=5, retries=0) as checker:
+        process_html_file(
+            str(html), checker, auto_action="replace", custom_output=str(out), all_tags=True, quiet=True
+        )
+    assert 'srcset="new.png 2x"' in out.read_text(encoding="utf-8")
+
+
+def test_process_many_files_checks_shared_links_once(tmp_path: Path, local_server) -> None:
+    base = local_server.base_url
+    site = tmp_path / "site"
+    site.mkdir()
+    files = []
+    for i in range(6):
+        page = site / f"p{i}.html"
+        page.write_text(f'<a href="{base}/dup">Dup</a><a href="{base}/broken">B{i}</a>', encoding="utf-8")
+        files.append(str(page))
+
+    with LinkChecker(timeout=5, workers=8, retries=0) as checker:
+        reports = process_html_files(files, checker, workers=8, auto_action="check", quiet=True)
+
+    assert [r.broken for r in reports] == [1] * 6
+    assert [r.working for r in reports] == [1] * 6
+    assert local_server.hits.get(("HEAD", "/dup"), 0) == 1
+    assert local_server.hits.get(("HEAD", "/broken"), 0) == 1
+
+
+def test_concurrent_checks_of_same_url_send_one_request(local_server) -> None:
+    base = local_server.base_url
+    barrier = threading.Barrier(8)
+    results = []
+
+    with LinkChecker(timeout=5, workers=8, retries=0) as checker:
+        def worker() -> None:
+            barrier.wait()
+            results.append(checker.check_url(f"{base}/dup"))
+
+        threads = [threading.Thread(target=worker) for _ in range(8)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+
+    assert len(results) == 8 and all(r.status == "ok" for r in results)
+    assert local_server.hits.get(("HEAD", "/dup"), 0) == 1
+
+
+def test_atomic_write_keeps_line_endings_and_unencodable_chars(tmp_path: Path) -> None:
+    target = tmp_path / "out.html"
+    _atomic_write_text(str(target), "<p>caf\u00e9 \u20ac</p>\r\n<p>x</p>\n", "latin-1")
+    data = target.read_bytes()
+    assert data == b"<p>caf\xe9 &#8364;</p>\r\n<p>x</p>\n"
+    assert [p.name for p in tmp_path.iterdir()] == ["out.html"]  # no temp files left
+
+
+def test_read_error_is_reported_and_other_files_still_processed(tmp_path: Path, local_server, monkeypatch) -> None:
+    from auto_link import processor
+
+    base = local_server.base_url
+    good = tmp_path / "good.html"
+    bad = tmp_path / "bad.html"
+    good.write_text(f'<a href="{base}/ok">ok</a>', encoding="utf-8")
+    bad.write_text("x", encoding="utf-8")
+
+    real_read = processor.read_html_with_encoding
+
+    def flaky_read(path: str):
+        if path.endswith("bad.html"):
+            raise PermissionError("denied")
+        return real_read(path)
+
+    monkeypatch.setattr(processor, "read_html_with_encoding", flaky_read)
+    with LinkChecker(timeout=5, retries=0) as checker:
+        reports = process_html_files([str(bad), str(good)], checker, auto_action="check", quiet=True)
+
+    assert reports[0].error and reports[0].error_kind == "read"
+    assert not reports[1].error and reports[1].working == 1

@@ -9,7 +9,7 @@ import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional, Pattern, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Pattern, Sequence, Tuple
 from urllib.parse import unquote, urljoin, urlparse
 
 import requests
@@ -100,6 +100,9 @@ class LinkChecker:
 
         self.cache: Dict[Tuple[str, str], CheckResult] = {}
         self.lock = threading.Lock()
+        # Keys currently being checked by some thread: other threads asking for the
+        # same key wait for that result instead of sending a duplicate request.
+        self._inflight: Dict[Tuple[str, str], threading.Event] = {}
         self._host_semaphores: Dict[str, threading.BoundedSemaphore] = {}
         self._session_pool: "queue.LifoQueue[requests.Session]" = queue.LifoQueue()
 
@@ -248,6 +251,38 @@ class LinkChecker:
                 pass
         return min(1.0 * (2 ** attempt), 8.0)
 
+    def _get_or_compute(
+        self, cache_key: Tuple[str, str], compute: Callable[[], CheckResult]
+    ) -> CheckResult:
+        """
+        Return the cached result for cache_key, or compute it exactly once.
+        Concurrent callers asking for a key that is already being checked wait for
+        that check to finish instead of sending a duplicate request.
+        """
+        while True:
+            with self.lock:
+                cached = self.cache.get(cache_key)
+                if cached is not None:
+                    return CheckResult(cached.status, t("reason.cached", reason=cached.reason))
+                event = self._inflight.get(cache_key)
+                if event is None:
+                    event = threading.Event()
+                    self._inflight[cache_key] = event
+                    break
+            # Another thread owns this key: wait, then re-read the cache. If the owner
+            # failed with an unexpected exception the cache stays empty and we retry.
+            event.wait()
+
+        try:
+            result = compute()
+            with self.lock:
+                self.cache[cache_key] = result
+            return result
+        finally:
+            with self.lock:
+                self._inflight.pop(cache_key, None)
+            event.set()
+
     def check_url(
         self,
         url: str,
@@ -270,31 +305,22 @@ class LinkChecker:
                 return CheckResult("ok", t("reason.local_skipped"))
 
             target_path = self.resolve_local_path(url, base_dir=base_dir, base_href=base_href)
-            cache_key = ("local", target_path)
 
-            with self.lock:
-                cached = self.cache.get(cache_key)
-                if cached is not None:
-                    return CheckResult(cached.status, t("reason.cached", reason=cached.reason))
+            def check_local_path() -> CheckResult:
+                if os.path.exists(target_path):
+                    return CheckResult("ok", t("reason.local_exists"))
+                return CheckResult("broken", t("reason.local_missing", path=target_path))
 
-            if os.path.exists(target_path):
-                res = CheckResult("ok", t("reason.local_exists"))
-            else:
-                res = CheckResult("broken", t("reason.local_missing", path=target_path))
+            return self._get_or_compute(("local", target_path), check_local_path)
 
-            with self.lock:
-                self.cache[cache_key] = res
-            return res
+        # Step 2: Remote web links (cached and deduplicated across threads)
+        return self._get_or_compute(
+            ("remote", resolved), lambda: self._check_remote(resolved, parsed.hostname)
+        )
 
-        # Step 2: Check memory cache for remote URLs
-        cache_key = ("remote", resolved)
-        with self.lock:
-            cached = self.cache.get(cache_key)
-            if cached is not None:
-                return CheckResult(cached.status, t("reason.cached", reason=cached.reason))
-
-        # Step 3: Handle Remote Web links with per-host throttling & retries
-        host = (parsed.hostname or "").lower()
+    def _check_remote(self, resolved: str, hostname: Optional[str]) -> CheckResult:
+        """Check a remote URL with per-host throttling and retries."""
+        host = (hostname or "").lower()
         semaphore = self._get_host_semaphore(host) if host else None
         res = CheckResult("broken", t("reason.request_failed"))
 
@@ -344,7 +370,10 @@ class LinkChecker:
                 except requests.exceptions.RequestException as exc:
                     res = CheckResult("broken", t("reason.request_failed_exc", exc=type(exc).__name__))
                     break
+                except (ValueError, UnicodeError) as exc:
+                    # Malformed URLs (bad IDNA host, invalid port, ...) that urllib3 rejects
+                    # outside the requests exception hierarchy: report, never crash the run.
+                    res = CheckResult("broken", t("reason.invalid_url", exc=type(exc).__name__))
+                    break
 
-        with self.lock:
-            self.cache[cache_key] = res
         return res
