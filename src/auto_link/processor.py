@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup, Tag
 
 from .checker import IGNORED_SCHEMES, CheckResult, LinkChecker, resolve_with_base
 from .console import BLUE, BOLD, CYAN, GREEN, RED, RESET, WHITE, YELLOW
+from .i18n import t
 
 TAG_ATTRS_DEFAULT: Tuple[Tuple[str, str], ...] = (("a", "href"),)
 TAG_ATTRS_ALL: Tuple[Tuple[str, str], ...] = (
@@ -91,7 +92,7 @@ def collect_html_files(target_path: str, recursive: bool = False) -> List[str]:
     if os.path.isfile(target_path):
         if not target_path.lower().endswith((".html", ".htm")):
             print(
-                f"{RED}[!] Error: File '{target_path}' does not have an HTML extension (.html, .htm).{RESET}"
+                f"{RED}{t('proc.not_html', path=target_path)}{RESET}"
             )
             return []
         return [os.path.abspath(target_path)]
@@ -118,7 +119,7 @@ def collect_html_files(target_path: str, recursive: bool = False) -> List[str]:
         matched_files.sort()
         return matched_files
 
-    print(f"{RED}[!] Error: Path '{target_path}' was not found.{RESET}")
+    print(f"{RED}{t('proc.not_found', path=target_path)}{RESET}")
     return []
 
 
@@ -181,9 +182,9 @@ def _copy_unchanged_to_output(
         if os.path.abspath(output_file) != os.path.abspath(html_file):
             shutil.copy2(html_file, output_file)
             if not quiet:
-                print(f"{CYAN}[i] Copied unchanged document to: {output_file}{RESET}")
+                print(f"{CYAN}{t('proc.copied', path=output_file)}{RESET}")
     except Exception as exc:
-        print(f"{RED}[!] Error copying unchanged file to output: {exc}{RESET}")
+        print(f"{RED}{t('proc.copy_error', error=exc)}{RESET}")
         report.error = True
 
 
@@ -216,7 +217,7 @@ def process_html_file(
 
     if not quiet:
         print(f"\n{BOLD}{CYAN}{'=' * 60}{RESET}")
-        print(f"{BOLD}Analyzing: {WHITE}{html_file}{RESET}")
+        print(f"{BOLD}{t('proc.analyzing')}{WHITE}{html_file}{RESET}")
         print(f"{BOLD}{CYAN}{'=' * 60}{RESET}")
 
     # Step 1: Read and parse HTML preserving encoding
@@ -224,7 +225,7 @@ def process_html_file(
         html_content, file_encoding = read_html_with_encoding(html_file)
         soup = BeautifulSoup(html_content, "html.parser")
     except Exception as exc:
-        print(f"{RED}[!] Error reading '{html_file}': {exc}{RESET}")
+        print(f"{RED}{t('proc.read_error', path=html_file, error=exc)}{RESET}")
         report.error = True
         return report
 
@@ -270,24 +271,21 @@ def process_html_file(
 
     if not quiet:
         if base_href:
-            print(f"Document <base href>: {WHITE}{base_href}{RESET}")
-        print(f"Total links to check: {WHITE}{total_refs}{RESET} ({total_unique} unique)")
+            print(f"{t('proc.base_href')}{WHITE}{base_href}{RESET}")
+        print(t("proc.total_links", total=f"{WHITE}{total_refs}{RESET}", unique=total_unique))
         if skipped_local:
-            print(
-                f"Local/relative links skipped: {WHITE}{skipped_local}{RESET} "
-                "(use --check-local to verify them)"
-            )
+            print(t("proc.skipped_local", count=f"{WHITE}{skipped_local}{RESET}"))
 
     if total_unique == 0:
         if not quiet:
-            print(f"{GREEN}[OK] No links to verify in this document.{RESET}")
+            print(f"{GREEN}{t('proc.no_links')}{RESET}")
         if auto_action != "check":
             _copy_unchanged_to_output(html_file, custom_output, source_root, quiet, report)
         return report
 
     if not quiet:
         print(
-            f"\n{BLUE}[+] Checking {total_unique} unique link(s) with {workers} parallel workers...{RESET}\n"
+            f"\n{BLUE}{t('proc.checking', count=total_unique, workers=workers)}{RESET}\n"
         )
 
     # Step 3: Run concurrent checks on unique URLs
@@ -315,13 +313,13 @@ def process_html_file(
             count_note = f" (x{count})" if count > 1 else ""
 
             if result.status == "ok":
-                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {GREEN}OK ({result.reason}){RESET}")
+                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {GREEN}{t('status.ok')} ({result.reason}){RESET}")
             elif result.status == "warning":
-                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {YELLOW}WARNING ({result.reason}){RESET}")
+                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {YELLOW}{t('status.warning')} ({result.reason}){RESET}")
             elif result.status == "ignored":
-                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {CYAN}IGNORED ({result.reason}){RESET}")
+                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {CYAN}{t('status.ignored')} ({result.reason}){RESET}")
             else:
-                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {RED}BROKEN ({result.reason}){RESET}")
+                print(f"{progress} {WHITE}{url}{RESET}{count_note} -> {RED}{t('status.broken')} ({result.reason}){RESET}")
 
     if executor is not None:
         _run_with_executor(executor)
@@ -364,26 +362,26 @@ def process_html_file(
 
     # Summary
     if not quiet:
-        print(f"\n{BOLD}[+] Summary for {os.path.basename(html_file)}:{RESET}")
-        print(f"    - Broken links:  {RED if report.broken else GREEN}{report.broken}{RESET}")
+        print(f"\n{BOLD}{t('proc.summary', name=os.path.basename(html_file))}{RESET}")
+        print(f"{t('proc.sum_broken')}{RED if report.broken else GREEN}{report.broken}{RESET}")
         if report.warnings:
-            print(f"    - Warnings:      {YELLOW}{report.warnings}{RESET}")
+            print(f"{t('proc.sum_warnings')}{YELLOW}{report.warnings}{RESET}")
         if report.ignored:
-            print(f"    - Ignored links: {CYAN}{report.ignored}{RESET}")
-        print(f"    - Working links: {GREEN}{report.working}{RESET}")
+            print(f"{t('proc.sum_ignored')}{CYAN}{report.ignored}{RESET}")
+        print(f"{t('proc.sum_working')}{GREEN}{report.working}{RESET}")
     elif report.broken:
-        print(f"{RED}[BROKEN] {html_file}: {report.broken} broken link(s){RESET}")
+        print(f"{RED}{t('proc.quiet_broken', path=html_file, count=report.broken)}{RESET}")
 
     if not broken_entries:
         if not quiet:
-            print(f"{GREEN}[OK] No broken links found. No changes needed.{RESET}")
+            print(f"{GREEN}{t('proc.no_broken')}{RESET}")
         if auto_action != "check":
             _copy_unchanged_to_output(html_file, custom_output, source_root, quiet, report)
         return report
 
     if auto_action == "check":
         if not quiet:
-            print(f"{YELLOW}[i] Check-only mode: no files were modified.{RESET}")
+            print(f"{YELLOW}{t('proc.check_only')}{RESET}")
         return report
 
     # Step 4: Handle cleaning action (interactive menu or CLI flag)
@@ -391,30 +389,27 @@ def process_html_file(
     if not choice:
         if not sys.stdin.isatty():
             if not quiet:
-                print(
-                    f"{YELLOW}[i] Non-interactive input detected without --unwrap/--decompose; "
-                    f"skipping modifications.{RESET}"
-                )
+                print(f"{YELLOW}{t('proc.non_interactive')}{RESET}")
             _copy_unchanged_to_output(html_file, custom_output, source_root, quiet, report)
             return report
 
-        print("\nCleaning options:")
-        print(" 1. Unwrap (remove link tag, keep anchor text) [Recommended]")
-        print(" 2. Decompose (delete entire broken tag and its contents)")
-        print(" 3. Replace broken URLs interactively")
-        print(" n. Do not modify file [Default]")
+        print(t("proc.menu_title"))
+        print(t("proc.menu_1"))
+        print(t("proc.menu_2"))
+        print(t("proc.menu_3"))
+        print(t("proc.menu_n"))
 
         try:
-            choice = input("\nChoose an option (1/2/3/n) [n]: ").strip().lower()
+            choice = input(t("proc.menu_prompt")).strip().lower()
         except (EOFError, KeyboardInterrupt):
-            print("\n[+] Interrupted. No modifications made to file.")
+            print(t("proc.interrupted"))
             _copy_unchanged_to_output(html_file, custom_output, source_root, quiet, report)
             return report
 
     if choice in ("1", "unwrap", "yes", "y"):
         unwrapped = sum(1 for tag, _, _, _ in broken_entries if _unwrap_tag(tag))
         if not quiet:
-            print(f"{GREEN}[+] Cleaned/unwrapped {unwrapped} broken link(s).{RESET}")
+            print(f"{GREEN}{t('proc.unwrapped', count=unwrapped)}{RESET}")
 
     elif choice in ("2", "decompose"):
         removed = 0
@@ -423,32 +418,32 @@ def process_html_file(
                 tag.decompose()
                 removed += 1
         if not quiet:
-            print(f"{YELLOW}[+] Removed {removed} broken tag(s).{RESET}")
+            print(f"{YELLOW}{t('proc.removed', count=removed)}{RESET}")
 
     elif choice in ("3", "replace"):
         for url, reason, occurrences in broken_by_url:
-            count_note = f" ({len(occurrences)} occurrences)" if len(occurrences) > 1 else ""
-            print(f"\nBroken link: {RED}{url}{RESET} ({reason}){count_note}")
+            count_note = t("proc.occurrences", count=len(occurrences)) if len(occurrences) > 1 else ""
+            print(t("proc.broken_link", url=f"{RED}{url}{RESET}", reason=reason, note=count_note))
             try:
-                new_url = input("Enter replacement URL (Enter to unwrap, 's' to skip): ").strip()
+                new_url = input(t("proc.replace_prompt")).strip()
             except (EOFError, KeyboardInterrupt):
-                print("\n[+] Interrupted. Remaining links left unchanged.")
+                print(t("proc.replace_interrupted"))
                 break
 
             if new_url.lower() == "s":
-                print(f"{CYAN}-> Skipped.{RESET}")
+                print(f"{CYAN}{t('proc.skipped')}{RESET}")
             elif new_url:
                 for tag, attr in occurrences:
                     if tag.parent is not None:
                         tag[attr] = new_url
-                print(f"{GREEN}-> Replaced {len(occurrences)} occurrence(s) with: {new_url}{RESET}")
+                print(f"{GREEN}{t('proc.replaced', count=len(occurrences), url=new_url)}{RESET}")
             else:
                 for tag, _ in occurrences:
                     _unwrap_tag(tag)
-                print(f"{YELLOW}-> Unwrapped {len(occurrences)} occurrence(s).{RESET}")
+                print(f"{YELLOW}{t('proc.unwrapped_n', count=len(occurrences))}{RESET}")
     else:
         if not quiet:
-            print("[+] No modifications made to file.")
+            print(t("proc.no_changes"))
         _copy_unchanged_to_output(html_file, custom_output, source_root, quiet, report)
         return report
 
@@ -461,7 +456,7 @@ def process_html_file(
             source_root=source_root,
         )
     except OSError as exc:
-        print(f"{RED}[!] Error preparing output path: {exc}{RESET}")
+        print(f"{RED}{t('proc.output_error', error=exc)}{RESET}")
         report.error = True
         return report
 
@@ -470,9 +465,9 @@ def process_html_file(
         try:
             shutil.copy2(html_file, backup_file)
             if not quiet:
-                print(f"{CYAN}[i] Backup created at: {backup_file}{RESET}")
+                print(f"{CYAN}{t('proc.backup', path=backup_file)}{RESET}")
         except Exception as exc:
-            print(f"{RED}[!] Could not create backup file ({exc}). Aborting in-place overwrite.{RESET}")
+            print(f"{RED}{t('proc.backup_fail', error=exc)}{RESET}")
             report.error = True
             return report
 
@@ -480,9 +475,9 @@ def process_html_file(
         with open(output_file, "w", encoding=file_encoding, errors="replace") as f:
             f.write(str(soup))
         if not quiet:
-            print(f"{GREEN}[OK] Saved cleaned document to: {output_file}{RESET}")
+            print(f"{GREEN}{t('proc.saved', path=output_file)}{RESET}")
     except Exception as exc:
-        print(f"{RED}[!] Error writing output file: {exc}{RESET}")
+        print(f"{RED}{t('proc.write_error', error=exc)}{RESET}")
         report.error = True
 
     return report

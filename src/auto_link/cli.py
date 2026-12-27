@@ -7,11 +7,21 @@ import os
 import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional, Sequence
+from typing import List, NoReturn, Optional, Sequence
 
 from . import __version__
 from .checker import LinkChecker
 from .console import BOLD, CYAN, GREEN, RED, RESET, WHITE, YELLOW
+from .i18n import (
+    SUPPORTED_LANGUAGES,
+    get_language,
+    prompt_and_save_language,
+    resolve_language,
+    save_language,
+    set_language,
+    t,
+    LANGUAGE_NAMES,
+)
 from .processor import FileReport, collect_html_files, process_html_file
 from .reporters import write_report
 from .updater import self_update
@@ -31,27 +41,33 @@ def _has_graphical_browser() -> bool:
 def satisfaction_survey() -> None:
     """Print a short satisfaction survey on interactive terminals after execution."""
     print(f"\n{BOLD}{CYAN}{'-' * 60}{RESET}")
-    print(f"{BOLD} Was auto_link useful to you?{RESET}")
+    print(f"{BOLD}{t('survey.title')}{RESET}")
     print(f"{CYAN}{'-' * 60}{RESET}")
-    print(f" {GREEN}y{RESET}        -> Yes")
-    print(f" {RED}n{RESET}        -> No")
-    print(f" {YELLOW}s / skip{RESET} -> Skip (or press Enter)")
+    yes_key = t("survey.yes_key")
+    skip_key = t("survey.skip_key")
+    width = max(len(yes_key), len(skip_key), 1)
+    print(f" {GREEN}{yes_key.ljust(width)}{RESET} -> {t('survey.yes')}")
+    print(f" {RED}{'n'.ljust(width)}{RESET} -> {t('survey.no')}")
+    print(f" {YELLOW}{skip_key.ljust(width)}{RESET} -> {t('survey.skip')}")
 
     try:
-        answer = input("\nYour answer: ").strip().lower()
+        answer = input(t("survey.prompt")).strip().lower()
     except (EOFError, KeyboardInterrupt):
         print()
         return
 
-    if answer in ("y", "yes"):
-        print(f"\n{GREEN}{BOLD}Thanks for using auto_link!{RESET}")
-        print(f"{CYAN}If you liked it, consider giving it a star on GitHub:{RESET}")
+    # In Spanish "s" means "sí"; in English it means "skip".
+    yes_answers = {"y", "yes"} | ({"s", "si", "sí"} if get_language() == "es" else set())
+
+    if answer in yes_answers:
+        print(f"\n{GREEN}{BOLD}{t('survey.thanks')}{RESET}")
+        print(f"{CYAN}{t('survey.star')}{RESET}")
         print(f"{WHITE}  {GITHUB_REPO_URL}{RESET}\n")
     elif answer in ("n", "no"):
-        print(f"\n{YELLOW}{BOLD}Sorry it wasn't useful.{RESET}")
-        print(f"{CYAN}Please report issues or suggest improvements on GitHub:{RESET}")
+        print(f"\n{YELLOW}{BOLD}{t('survey.sorry')}{RESET}")
+        print(f"{CYAN}{t('survey.report')}{RESET}")
         print(f"{WHITE}{BOLD}  {GITHUB_ISSUES_URL}{RESET}")
-        print(f"{CYAN}Or open a new issue directly:{RESET}")
+        print(f"{CYAN}{t('survey.new_issue')}{RESET}")
         print(f"{WHITE}  {GITHUB_NEW_ISSUE_URL}{RESET}\n")
 
         if _has_graphical_browser():
@@ -69,91 +85,110 @@ def _positive_int(value: str) -> int:
     try:
         ivalue = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"'{value}' is not a valid integer") from exc
+        raise argparse.ArgumentTypeError(t("arg.invalid_int", value=value)) from exc
     if ivalue < 1:
-        raise argparse.ArgumentTypeError("value must be >= 1")
+        raise argparse.ArgumentTypeError(t("arg.min1"))
     return ivalue
 
 
+class _HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    def add_usage(self, usage, actions, groups, prefix=None):  # type: ignore[override]
+        if prefix is None:
+            prefix = t("arg.usage")
+        return super().add_usage(usage, actions, groups, prefix)
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, t("arg.error", prog=self.prog, message=message))
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="auto_link",
-        description="Fast, multi-threaded broken link checker, auditor, and cleaner for HTML files.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""Examples:
+        description=t("arg.description"),
+        formatter_class=_HelpFormatter,
+        add_help=False,
+        epilog=f"""{t('arg.examples')}
   auto_link index.html
   auto_link ./website_folder/ -r --only-broken
   auto_link doc.html --in-place --unwrap
   auto_link ./website_folder/ -r --check --report report.md
   auto_link ./website_folder/ -r --all-tags --exclude-domain linkedin.com --check
+  auto_link --set-lang es
   auto_link --update
 """,
     )
+    parser._positionals.title = t("arg.positionals")
+    parser._optionals.title = t("arg.options")
+
+    parser.add_argument("-h", "--help", action="help", help=t("help.help"))
     parser.add_argument(
         "target",
         nargs="?",
         default=None,
-        help="Path to an HTML file or a directory containing HTML files",
+        help=t("help.target"),
     )
     parser.add_argument(
         "-r", "--recursive",
         action="store_true",
-        help="Recursively scan subdirectories for HTML files",
+        help=t("help.recursive"),
     )
     parser.add_argument(
         "-w", "--workers",
         type=_positive_int,
         default=10,
-        help="Number of concurrent checking threads (default: 10)",
+        help=t("help.workers"),
     )
     parser.add_argument(
         "-t", "--timeout",
         type=_positive_int,
         default=8,
-        help="HTTP request timeout in seconds (default: 8)",
+        help=t("help.timeout"),
     )
     parser.add_argument(
         "--retries",
         type=int,
         default=2,
-        help="Number of retries for transient errors / HTTP 429 (default: 2)",
+        help=t("help.retries"),
     )
 
     output_group = parser.add_mutually_exclusive_group()
     output_group.add_argument(
         "-o", "--output",
         default=None,
-        help="Output destination path or directory",
+        help=t("help.output"),
     )
     output_group.add_argument(
         "-i", "--in-place",
         action="store_true",
-        help="Overwrite target HTML file in place (creates .bak backup)",
+        help=t("help.in_place"),
     )
 
     parser.add_argument(
         "--check-local",
         action="store_true",
-        help="Verify if local relative files referenced by links exist on disk",
+        help=t("help.check_local"),
     )
     parser.add_argument(
         "--all-tags",
         action="store_true",
-        help="Also check <img>, <link>, <script>, <iframe>, <source>, <audio>, and <video> tags",
+        help=t("help.all_tags"),
     )
     parser.add_argument(
         "--ignore",
         action="append",
         default=[],
         metavar="REGEX",
-        help="Skip URLs matching this regular expression (can be repeated)",
+        help=t("help.ignore"),
     )
     parser.add_argument(
         "--exclude-domain",
         action="append",
         default=[],
         metavar="DOMAIN",
-        help="Skip links pointing to this domain or its subdomains (can be repeated)",
+        help=t("help.exclude_domain"),
     )
 
     action_group = parser.add_mutually_exclusive_group()
@@ -162,81 +197,126 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_const",
         dest="auto_action",
         const="unwrap",
-        help="Non-interactive: automatically unwrap broken links (keeps anchor text)",
+        help=t("help.unwrap"),
     )
     action_group.add_argument(
         "--decompose",
         action="store_const",
         dest="auto_action",
         const="decompose",
-        help="Non-interactive: automatically remove broken tags completely",
+        help=t("help.decompose"),
     )
     action_group.add_argument(
         "--check", "--dry-run",
         action="store_const",
         dest="auto_action",
         const="check",
-        help="Non-interactive audit mode: check links without modifying files (exits 1 if broken links exist)",
+        help=t("help.check"),
     )
 
     parser.add_argument(
         "--report",
         default=None,
         metavar="PATH",
-        help="Export audit report to a file (format inferred from .json, .csv, .md)",
+        help=t("help.report"),
     )
     parser.add_argument(
         "--report-format",
         choices=("json", "csv", "md"),
         default=None,
-        help="Explicit report format (overrides extension inference)",
+        help=t("help.report_format"),
     )
     parser.add_argument(
         "--only-broken",
         action="store_true",
-        help="Only print broken and rate-limited links (hide working links)",
+        help=t("help.only_broken"),
     )
     parser.add_argument(
         "-q", "--quiet",
         action="store_true",
-        help="Suppress detailed output (only print errors and broken file summaries)",
+        help=t("help.quiet"),
     )
     parser.add_argument(
         "--no-survey",
         action="store_true",
-        help="Disable the interactive feedback prompt at the end of execution",
+        help=t("help.no_survey"),
+    )
+    parser.add_argument(
+        "--lang",
+        choices=SUPPORTED_LANGUAGES,
+        default=None,
+        help=t("help.lang"),
+    )
+    parser.add_argument(
+        "--set-lang",
+        nargs="?",
+        const="ask",
+        choices=(*SUPPORTED_LANGUAGES, "ask"),
+        default=None,
+        metavar="{en,es}",
+        help=t("help.set_lang"),
     )
     parser.add_argument(
         "--update",
         action="store_true",
-        help="Check GitHub for updates and upgrade auto_link",
+        help=t("help.update"),
     )
     parser.add_argument(
         "-v", "--version",
         action="version",
         version=f"auto_link {__version__}",
+        help=t("help.version"),
     )
     return parser
 
 
+def _pre_parse_language(argv: Sequence[str]) -> tuple:
+    """Read --lang / --set-lang before building the (translated) parser."""
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--lang", default=None)
+    pre.add_argument("--set-lang", nargs="?", const="ask", default=None)
+    known, _ = pre.parse_known_args(argv)
+    return known.lang, known.set_lang
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    argv_list = list(sys.argv[1:] if argv is None else argv)
+    cli_lang, set_lang = _pre_parse_language(argv_list)
+
+    # Only ask on first run when the user isn't explicitly managing the language.
+    resolve_language(cli_lang if cli_lang in SUPPORTED_LANGUAGES else None,
+                     allow_prompt=set_lang is None)
+
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv_list)
+
+    if args.set_lang:
+        if args.set_lang == "ask":
+            prompt_and_save_language(default=get_language())
+        else:
+            set_language(args.set_lang)
+            try:
+                save_language(args.set_lang)
+                print(t("lang.saved", name=LANGUAGE_NAMES[args.set_lang]))
+            except OSError as exc:
+                print(t("lang.save_failed", error=exc))
+                sys.exit(1)
+        return 0
 
     if args.update:
         sys.exit(0 if self_update() else 1)
 
     if args.retries < 0:
-        parser.error("--retries must be >= 0")
+        parser.error(t("err.retries"))
 
     if args.report_format and not args.report:
-        parser.error("--report-format requires --report <PATH>")
+        parser.error(t("err.report_format"))
 
     for pattern in args.ignore:
         try:
             re.compile(pattern)
         except re.error as exc:
-            parser.error(f"Invalid --ignore regex '{pattern}': {exc}")
+            parser.error(t("err.ignore_regex", pattern=pattern, error=exc))
 
     if not args.target:
         parser.print_help()
@@ -244,19 +324,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     target_is_dir = os.path.isdir(args.target)
     if target_is_dir and args.output and os.path.isfile(args.output):
-        print(
-            f"{RED}[!] Error: Output path '{args.output}' is an existing file, "
-            f"but target is a directory.{RESET}"
-        )
+        print(f"{RED}{t('main.output_is_file', output=args.output)}{RESET}")
         sys.exit(1)
 
     html_files = collect_html_files(args.target, recursive=args.recursive)
     if not html_files:
-        print(f"{RED}[!] No HTML files found to process at '{args.target}'.{RESET}")
+        print(f"{RED}{t('main.no_files', target=args.target)}{RESET}")
         sys.exit(1)
 
     if not args.quiet:
-        print(f"{GREEN}[+] Found {len(html_files)} HTML file(s) to process.{RESET}")
+        print(f"{GREEN}{t('main.found', count=len(html_files))}{RESET}")
 
     source_root = os.path.abspath(args.target) if target_is_dir else None
     site_root = source_root or (os.path.dirname(os.path.abspath(args.target)) or ".")
@@ -293,13 +370,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         try:
             fmt = write_report(reports, args.report, fmt=args.report_format)
             if not args.quiet:
-                print(f"{CYAN}[i] Report exported ({fmt.upper()}) to: {args.report}{RESET}")
+                print(f"{CYAN}{t('main.report_ok', fmt=fmt.upper(), path=args.report)}{RESET}")
         except Exception as exc:
-            print(f"{RED}[!] Failed to write report to '{args.report}': {exc}{RESET}")
+            print(f"{RED}{t('main.report_fail', path=args.report, error=exc)}{RESET}")
             sys.exit(1)
 
     if not args.quiet:
-        print(f"\n{BOLD}{GREEN}[OK] Finished processing all files!{RESET}\n")
+        print(f"\n{BOLD}{GREEN}{t('main.finished')}{RESET}\n")
 
     if (
         args.auto_action is None

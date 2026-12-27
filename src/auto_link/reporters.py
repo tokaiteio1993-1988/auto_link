@@ -8,6 +8,7 @@ import os
 from dataclasses import asdict
 from typing import Optional, Sequence
 
+from .i18n import t
 from .processor import FileReport
 
 SUPPORTED_FORMATS = ("json", "csv", "md")
@@ -90,18 +91,18 @@ def write_report(
 
     elif resolved_fmt == "md":
         lines = [
-            "# auto_link Audit Report",
+            t("md.title"),
             "",
-            "## Summary",
+            t("md.summary"),
             "",
-            "| Metric | Count |",
+            t("md.metric_header"),
             "| --- | ---: |",
-            f"| Files scanned | {len(reports)} |",
-            f"| Total links | {total_links} |",
-            f"| Working | {total_working} |",
-            f"| Broken | {total_broken} |",
-            f"| Warnings | {total_warnings} |",
-            f"| Ignored | {total_ignored} |",
+            f"| {t('md.files')} | {len(reports)} |",
+            f"| {t('md.total')} | {total_links} |",
+            f"| {t('md.working')} | {total_working} |",
+            f"| {t('md.broken')} | {total_broken} |",
+            f"| {t('md.warnings')} | {total_warnings} |",
+            f"| {t('md.ignored')} | {total_ignored} |",
             "",
         ]
 
@@ -113,9 +114,9 @@ def write_report(
         ]
         if issues:
             lines.extend([
-                "## Issues",
+                t("md.issues"),
                 "",
-                "| File | Tag | URL | Status | Reason |",
+                t("md.issues_header"),
                 "| --- | --- | --- | --- | --- |",
             ])
             for rec in issues:
@@ -125,7 +126,7 @@ def write_report(
                 )
             lines.append("")
         else:
-            lines.append("All checked links are healthy.\n")
+            lines.append(t("md.healthy") + "\n")
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines))

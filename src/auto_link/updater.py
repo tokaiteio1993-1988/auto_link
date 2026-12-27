@@ -11,6 +11,7 @@ import requests
 
 from . import __version__
 from .console import CYAN, GREEN, RED, RESET, WHITE, YELLOW
+from .i18n import t
 
 GITHUB_INIT_URL = (
     "https://raw.githubusercontent.com/tokaiteio1993-1988/auto_link/main/src/auto_link/__init__.py"
@@ -64,43 +65,43 @@ def extract_remote_version(text: str) -> Optional[str]:
 
 def self_update() -> bool:
     """Check GitHub for a newer release and upgrade the installed package via pip."""
-    print(f"\n{CYAN}[+] Checking for updates from GitHub...{RESET}")
+    print(f"\n{CYAN}{t('upd.checking')}{RESET}")
     try:
         response = requests.get(GITHUB_INIT_URL, timeout=10)
         if response.status_code != 200:
             print(
-                f"{RED}[!] Failed to check for updates from GitHub (HTTP {response.status_code}).{RESET}"
+                f"{RED}{t('upd.http_fail', code=response.status_code)}{RESET}"
             )
             return False
 
         remote_version = extract_remote_version(response.text)
         if not remote_version:
-            print(f"{RED}[!] Could not determine remote version from GitHub.{RESET}")
+            print(f"{RED}{t('upd.no_version')}{RESET}")
             return False
 
-        print(f"Current version: {WHITE}{__version__}{RESET}")
-        print(f"Latest version:  {WHITE}{remote_version}{RESET}")
+        print(f"{t('upd.current')}{WHITE}{__version__}{RESET}")
+        print(f"{t('upd.latest')}{WHITE}{remote_version}{RESET}")
 
         if parse_version(remote_version) <= parse_version(__version__):
-            print(f"{GREEN}[OK] auto_link is already up to date!{RESET}")
+            print(f"{GREEN}{t('upd.up_to_date')}{RESET}")
             return True
 
-        print(f"{YELLOW}[*] Newer version ({remote_version}) available! Updating via pip...{RESET}")
+        print(f"{YELLOW}{t('upd.updating', version=remote_version)}{RESET}")
         proc = subprocess.run(
             [sys.executable, "-m", "pip", "install", "--upgrade", GITHUB_ARCHIVE_URL],
             check=False,
         )
         if proc.returncode == 0:
-            print(f"{GREEN}[OK] Successfully updated auto_link to version {remote_version}!{RESET}")
+            print(f"{GREEN}{t('upd.success', version=remote_version)}{RESET}")
             return True
 
-        print(f"{RED}[!] pip failed to install the update (exit code {proc.returncode}).{RESET}")
+        print(f"{RED}{t('upd.pip_fail', code=proc.returncode)}{RESET}")
         print(
-            f"{YELLOW}[i] You can update manually with:\n"
+            f"{YELLOW}{t('upd.manual')}\n"
             f"    {sys.executable} -m pip install --upgrade {GITHUB_ARCHIVE_URL}{RESET}"
         )
         return False
 
     except requests.exceptions.RequestException as exc:
-        print(f"{RED}[!] Network error while checking for updates: {exc}{RESET}")
+        print(f"{RED}{t('upd.network', error=exc)}{RESET}")
         return False

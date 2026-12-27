@@ -45,6 +45,18 @@ pip install -e ".[dev]"
 
 After installation, `auto_link` is available as a native command on **Windows, Linux, and macOS**. You can also invoke it via `python -m auto_link` or `python auto_link.py`.
 
+### Language / Idioma (English & Español)
+
+The first time you run `auto_link` in a terminal, it asks you to choose **English** or **Español** and remembers your choice. / La primera vez que ejecutas `auto_link` en una terminal te pide elegir **English** o **Español** y recuerda tu elección.
+
+```bash
+auto_link --set-lang          # choose again / volver a elegir
+auto_link --set-lang es       # save Spanish / guardar español
+auto_link index.html --lang en   # one run only / solo esta ejecución
+```
+
+Priority: `--lang` > `AUTO_LINK_LANG` environment variable > saved choice > system language. In non-interactive runs (CI, pipes) it never prompts and falls back to the system language. The choice is stored in `%APPDATA%\auto_link\config.json` on Windows and `~/.config/auto_link/config.json` on Linux/macOS.
+
 ### Upgrading from v1.x
 
 If you have a legacy v1.x single-file installation, run:
@@ -144,6 +156,8 @@ auto_link --update
 | `--only-broken` | `false` | Hide working links in console output |
 | `-q, --quiet` | `false` | Minimal output (only errors and summaries for files with broken links) |
 | `--no-survey` | `false` | Disable the interactive feedback prompt at the end of a run |
+| `--lang <en\|es>` | *(saved choice)* | Interface language for this run only |
+| `--set-lang [en\|es]` | N/A | Save the default interface language (asks interactively if no value) and exit |
 | `--update` | `false` | Check GitHub for a newer release and upgrade via `pip` |
 | `-v, --version` | N/A | Show the installed version and exit |
 
@@ -198,6 +212,7 @@ auto_link/
 │   ├── reporters.py         # JSON, CSV, and Markdown report exporters
 │   ├── updater.py           # PEP 440 version checker and pip self-updater
 │   ├── console.py           # Terminal ANSI and Windows UTF-8 setup
+│   ├── i18n.py              # English/Spanish messages and saved language preference
 │   └── cli.py               # CLI argument parser and execution entrypoint
 └── tests/
     ├── conftest.py          # Local HTTP test server fixture
@@ -205,6 +220,7 @@ auto_link/
     ├── test_processor.py    # HTML parsing, encoding, BOM, and output tests
     ├── test_reporters.py    # JSON, CSV, and Markdown export tests
     ├── test_updater.py      # SemVer/PEP 440 updater and migration shim tests
+    ├── test_i18n.py         # Language selection, persistence, and translation tests
     └── test_cli.py          # End-to-end CLI and exit-code tests
 ```
 

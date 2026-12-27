@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 from .checker import CheckResult, LinkChecker
 from .processor import FileReport, LinkRecord, collect_html_files, process_html_file

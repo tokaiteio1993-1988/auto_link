@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 GITHUB_ARCHIVE_URL = (
     "https://github.com/tokaiteio1993-1988/auto_link/archive/refs/heads/main.zip"
 )

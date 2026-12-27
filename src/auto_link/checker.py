@@ -15,6 +15,8 @@ from urllib.parse import unquote, urljoin, urlparse
 import requests
 from requests.adapters import HTTPAdapter
 
+from .i18n import t
+
 IGNORED_SCHEMES = frozenset({
     "javascript", "mailto", "tel", "sms", "data", "blob",
     "ftp", "ftps", "file", "about", "whatsapp", "skype", "irc", "magnet",
@@ -158,7 +160,7 @@ class LinkChecker:
         for pattern in self.ignore_patterns:
             for candidate in candidates:
                 if pattern.search(candidate):
-                    return f"Ignored by pattern ({pattern.pattern})"
+                    return t("reason.ignored_pattern", pattern=pattern.pattern)
 
         if self.exclude_domains:
             target = resolved_url or normalize_url(url)
@@ -166,7 +168,7 @@ class LinkChecker:
             if hostname:
                 for domain in self.exclude_domains:
                     if hostname == domain or hostname.endswith("." + domain):
-                        return f"Excluded domain ({domain})"
+                        return t("reason.excluded_domain", domain=domain)
 
         return None
 
@@ -265,7 +267,7 @@ class LinkChecker:
         # Step 1: Handle Local / Relative links
         if scheme not in ("http", "https"):
             if not self.check_local:
-                return CheckResult("ok", "Local/relative link (skipped)")
+                return CheckResult("ok", t("reason.local_skipped"))
 
             target_path = self.resolve_local_path(url, base_dir=base_dir, base_href=base_href)
             cache_key = ("local", target_path)
@@ -273,12 +275,12 @@ class LinkChecker:
             with self.lock:
                 cached = self.cache.get(cache_key)
                 if cached is not None:
-                    return CheckResult(cached.status, f"{cached.reason} (cached)")
+                    return CheckResult(cached.status, t("reason.cached", reason=cached.reason))
 
             if os.path.exists(target_path):
-                res = CheckResult("ok", "Local file exists")
+                res = CheckResult("ok", t("reason.local_exists"))
             else:
-                res = CheckResult("broken", f"Local file not found ({target_path})")
+                res = CheckResult("broken", t("reason.local_missing", path=target_path))
 
             with self.lock:
                 self.cache[cache_key] = res
@@ -289,12 +291,12 @@ class LinkChecker:
         with self.lock:
             cached = self.cache.get(cache_key)
             if cached is not None:
-                return CheckResult(cached.status, f"{cached.reason} (cached)")
+                return CheckResult(cached.status, t("reason.cached", reason=cached.reason))
 
         # Step 3: Handle Remote Web links with per-host throttling & retries
         host = (parsed.hostname or "").lower()
         semaphore = self._get_host_semaphore(host) if host else None
-        res = CheckResult("broken", "Request failed")
+        res = CheckResult("broken", t("reason.request_failed"))
 
         with self._borrow_session() as session:
             for attempt in range(self.retries + 1):
@@ -313,7 +315,7 @@ class LinkChecker:
                         if attempt < self.retries:
                             time.sleep(self._parse_retry_delay(retry_after, attempt))
                             continue
-                        res = CheckResult("warning", "HTTP 429 Rate Limited (not modified)")
+                        res = CheckResult("warning", t("reason.rate_limited"))
                         break
 
                     if status_code in (502, 503, 504) and attempt < self.retries:
@@ -327,20 +329,20 @@ class LinkChecker:
                     if attempt < self.retries:
                         time.sleep(self._parse_retry_delay(None, attempt))
                         continue
-                    res = CheckResult("broken", f"Timeout after {self.timeout}s")
+                    res = CheckResult("broken", t("reason.timeout", seconds=self.timeout))
                 except requests.exceptions.TooManyRedirects:
-                    res = CheckResult("broken", "Too many redirects")
+                    res = CheckResult("broken", t("reason.redirects"))
                     break
                 except requests.exceptions.SSLError:
-                    res = CheckResult("broken", "SSL Certificate Error")
+                    res = CheckResult("broken", t("reason.ssl"))
                     break
                 except requests.exceptions.ConnectionError:
                     if attempt < self.retries:
                         time.sleep(self._parse_retry_delay(None, attempt))
                         continue
-                    res = CheckResult("broken", "Connection / DNS Error")
+                    res = CheckResult("broken", t("reason.connection"))
                 except requests.exceptions.RequestException as exc:
-                    res = CheckResult("broken", f"Request failed ({type(exc).__name__})")
+                    res = CheckResult("broken", t("reason.request_failed_exc", exc=type(exc).__name__))
                     break
 
         with self.lock:

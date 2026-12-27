@@ -84,6 +84,18 @@ class LocalServer:
             _MockHandler.hits.clear()
 
 
+@pytest.fixture(autouse=True)
+def _isolated_language(monkeypatch, tmp_path):
+    """Run every test in English with a throwaway config dir (never touch the real user config)."""
+    from auto_link import i18n
+
+    monkeypatch.setenv(i18n.ENV_LANG, "en")
+    monkeypatch.setenv(i18n.ENV_CONFIG_DIR, str(tmp_path / "auto_link_config"))
+    i18n.set_language("en")
+    yield
+    i18n.set_language("en")
+
+
 @pytest.fixture(scope="session")
 def _http_server():
     server = _ThreadedHTTPServer(("127.0.0.1", 0), _MockHandler)
