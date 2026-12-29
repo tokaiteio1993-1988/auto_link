@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import subprocess
 import sys
-from typing import Optional, Tuple
+import sysconfig
+from typing import List, Optional, Tuple
 
 import requests
 
@@ -58,8 +61,82 @@ def extract_remote_version(text: str) -> Optional[str]:
     return match.group(1).strip() if match else None
 
 
+def in_virtualenv() -> bool:
+    """True when running inside a venv/virtualenv (including the ones pipx creates)."""
+    return sys.prefix != getattr(sys, "base_prefix", sys.prefix) or hasattr(sys, "real_prefix")
+
+
+def is_externally_managed() -> bool:
+    """
+    PEP 668: distributions such as Debian, Ubuntu and Kali mark their system Python
+    with an EXTERNALLY-MANAGED file, and pip then refuses to install into it.
+    Virtual environments are never externally managed.
+    """
+    if in_virtualenv():
+        return False
+    try:
+        stdlib = sysconfig.get_path("stdlib")
+    except Exception:
+        return False
+    return bool(stdlib) and os.path.isfile(os.path.join(stdlib, "EXTERNALLY-MANAGED"))
+
+
+def pip_command() -> List[str]:
+    return [sys.executable, "-m", "pip", "install", "--upgrade", GITHUB_ARCHIVE_URL]
+
+
+def pipx_command(pipx: str) -> List[str]:
+    # --force reinstalls over an existing pipx install, so it works for first installs and upgrades.
+    return [pipx, "install", "--force", GITHUB_ARCHIVE_URL]
+
+
+def install_latest() -> bool:
+    """
+    Install the latest version with the method that works for this Python:
+    pip inside virtual environments and normal installs, pipx on externally
+    managed system Pythons (PEP 668), and pipx as a fallback if pip fails.
+    Prints manual instructions when nothing works.
+    """
+    pipx = shutil.which("pipx")
+    externally_managed = is_externally_managed()
+
+    if externally_managed and not pipx:
+        print(f"{RED}{t('upd.externally_managed')}{RESET}")
+        print(f"{YELLOW}{t('upd.install_pipx')}{RESET}")
+        print(f"    sudo apt install pipx\n    pipx ensurepath\n    pipx install {GITHUB_ARCHIVE_URL}")
+        return False
+
+    if externally_managed:
+        print(f"{CYAN}{t('upd.using_pipx')}{RESET}")
+        proc = subprocess.run(pipx_command(pipx), check=False)
+        if proc.returncode == 0:
+            print(f"{CYAN}{t('upd.pipx_path_hint')}{RESET}")
+            return True
+        print(f"{RED}{t('upd.pipx_fail', code=proc.returncode)}{RESET}")
+        return False
+
+    proc = subprocess.run(pip_command(), check=False)
+    if proc.returncode == 0:
+        return True
+
+    if pipx and not in_virtualenv():
+        print(f"{YELLOW}{t('upd.pip_fail_try_pipx', code=proc.returncode)}{RESET}")
+        proc = subprocess.run(pipx_command(pipx), check=False)
+        if proc.returncode == 0:
+            print(f"{CYAN}{t('upd.pipx_path_hint')}{RESET}")
+            return True
+
+    print(f"{RED}{t('upd.pip_fail', code=proc.returncode)}{RESET}")
+    print(
+        f"{YELLOW}{t('upd.manual')}\n"
+        f"    {sys.executable} -m pip install --upgrade {GITHUB_ARCHIVE_URL}\n"
+        f"    pipx install --force {GITHUB_ARCHIVE_URL}{RESET}"
+    )
+    return False
+
+
 def self_update() -> bool:
-    """Check GitHub for a newer release and upgrade the installed package via pip."""
+    """Check GitHub for a newer release and upgrade the installed package."""
     print(f"\n{CYAN}{t('upd.checking')}{RESET}")
     try:
         response = requests.get(GITHUB_INIT_URL, timeout=10)
@@ -82,21 +159,14 @@ def self_update() -> bool:
             return True
 
         print(f"{YELLOW}{t('upd.updating', version=remote_version)}{RESET}")
-        proc = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--upgrade", GITHUB_ARCHIVE_URL],
-            check=False,
-        )
-        if proc.returncode == 0:
+        if install_latest():
             print(f"{GREEN}{t('upd.success', version=remote_version)}{RESET}")
             return True
-
-        print(f"{RED}{t('upd.pip_fail', code=proc.returncode)}{RESET}")
-        print(
-            f"{YELLOW}{t('upd.manual')}\n"
-            f"    {sys.executable} -m pip install --upgrade {GITHUB_ARCHIVE_URL}{RESET}"
-        )
         return False
 
     except requests.exceptions.RequestException as exc:
         print(f"{RED}{t('upd.network', error=exc)}{RESET}")
+        return False
+    except OSError as exc:  # pip/pipx could not be started at all
+        print(f"{RED}{t('upd.launch_fail', error=exc)}{RESET}")
         return False

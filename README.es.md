@@ -67,7 +67,21 @@ Si tienes una instalación antigua v1.x de un solo archivo, ejecuta:
 auto_link --update
 ```
 
-Tu script local se sustituye por el lanzador ligero de migración v2 (`auto_link.py`), que instala el paquete modular v2.x completo con `pip` en la siguiente ejecución.
+Tu script local se sustituye por el lanzador ligero de migración v2 (`auto_link.py`), que instala el paquete modular v2.x completo en la siguiente ejecución.
+
+### `error: externally-managed-environment` (Kali, Debian, Ubuntu)
+
+Estos sistemas protegen su Python (PEP 668), así que `pip` no puede instalar en él. Desde la v2.2.0, `auto_link --update` lo detecta e instala con **pipx** automáticamente. Si no tienes pipx, o tienes una versión antigua cuya actualización falla con este error, ejecuta una vez:
+
+```bash
+sudo apt install pipx
+pipx ensurepath
+which -a auto_link              # muestra cualquier lanzador antiguo de auto_link
+sudo rm /ruta/al/auto_link/antiguo  # borra el lanzador antiguo que mostró (no ~/.local/bin/auto_link)
+pipx install --force https://github.com/tokaiteio1993-1988/auto_link/archive/refs/heads/main.zip
+```
+
+Después abre una terminal nueva. Las siguientes ejecuciones de `auto_link --update` seguirán funcionando, porque el entorno propio de pipx sí acepta `pip`.
 
 ---
 
